@@ -6,8 +6,9 @@ import time
 from psycopg.types.json import Jsonb
 
 from core.db import transaction
-from core.errors import DomainError
+from core.errors import DomainError, Superseded
 from core.readiness import heartbeat
+from domain import recheck
 from domain.tasks import run
 
 log = logging.getLogger(__name__)
@@ -39,17 +40,27 @@ def perform_one() -> bool:
                     "UPDATE jobs SET status='succeeded', result=%s, completed_at=now() WHERE id=%s",
                     (result, job["id"]),
                 )
+        except Superseded as exc:
+            conn.execute(
+                "UPDATE jobs SET status='superseded', error=%s, completed_at=now() WHERE id=%s",
+                (str(exc), job["id"]),
+            )
         except DomainError as exc:
             conn.execute(
                 "UPDATE jobs SET status='failed', error=%s, completed_at=now() WHERE id=%s",
                 (exc.detail, job["id"]),
             )
+            if job["kind"] == "recheck-columns":
+                # Keep the scan retryable instead of stranding it in rechecking.
+                recheck.fail(conn, job["payload"]["code"])
         except Exception:
             log.exception("Job %s failed", job["id"])
             conn.execute(
                 "UPDATE jobs SET status='failed', error='Internal calculation error', completed_at=now() WHERE id=%s",
                 (job["id"],),
             )
+            if job["kind"] == "recheck-columns":
+                recheck.fail(conn, job["payload"]["code"])
         return True
 
 

@@ -10,6 +10,17 @@ class DomainError(Exception):
         self.detail = detail
 
 
+class Superseded(Exception):
+    """Raised when a queued job no longer matches the active sample version.
+
+    The worker records the job as superseded rather than failed.
+    """
+
+    def __init__(self, version: int):
+        super().__init__("Superseded by a newer training version")
+        self.version = version
+
+
 async def domain_error(_request: Request, exc: DomainError):
     return JSONResponse(status_code=exc.status, content={"detail": exc.detail})
 
